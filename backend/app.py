@@ -7,24 +7,20 @@ from dotenv import load_dotenv
 import logging
 from serpapi import GoogleSearch
 
-# Load environment variables
 load_dotenv()
 
-# Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
-# SERP_API_KEY = os.getenv('SERP_API_KEY') 
-SERP_API_KEY = '2bd6055e24b0ab4236ba466cdad4a5db0a9cd545b5ac954cd4e7b982aefc5e6c'
+SERP_API_KEY = os.getenv('SERP_API_KEY')
 N8N_WEBHOOK_URL = "https://n8n.profitwithanthonyavallone.com/webhook/98ac7c16-034d-4aef-aba1-c7551d6d0758"
 
 def extract_number(text):
     """Extract numeric value from text string"""
     if not text:
         return None
-    # Remove commas and extract first number
     match = re.search(r'[\d,]+', str(text))
     if match:
         return int(match.group().replace(',', ''))
@@ -38,13 +34,10 @@ def extract_beds_baths(text):
     
     if not text:
         return beds, baths
-    
-    # Look for patterns like "3 bd", "3 beds", "3 bed"
     bed_match = re.search(r'(\d+)\s*(?:bd|beds?|bedroom)', text.lower())
     if bed_match:
         beds = int(bed_match.group(1))
     
-    # Look for patterns like "2 ba", "2 baths", "2 bath"
     bath_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:ba|baths?|bathroom)', text.lower())
     if bath_match:
         baths = float(bath_match.group(1))
@@ -58,17 +51,14 @@ def parse_sold_date(date_str):
         return None
     
     try:
-        # Handle various date formats
         date_str = date_str.lower().replace('sold ', '').strip()
         
-        # Try common formats
         for fmt in ['%m/%d/%Y', '%m/%d/%y', '%B %d, %Y', '%b %d, %Y']:
             try:
                 return datetime.strptime(date_str, fmt)
             except ValueError:
                 continue
         
-        # Handle relative dates
         if 'day' in date_str:
             days = extract_number(date_str)
             if days:
@@ -85,7 +75,6 @@ def parse_sold_date(date_str):
 def fetch_property_details_with_serp(address, city, state):
     """Use SERP API to fetch missing property details"""
     try:
-        # Create a specific query for this property
         query = f'"{address}" {city} {state} sq ft'
         
         params = {
@@ -108,7 +97,7 @@ def fetch_property_details_with_serp(address, city, state):
                 title = result.get("title", "")
                 combined = f"{title} {snippet}".lower()
                 
-                # Extract sqft
+               
                 if not sqft:
                     sqft_patterns = [
                         r'([\d,]+)\s*(?:sq\.?\s*ft|sqft|square\s*feet)',
@@ -122,7 +111,7 @@ def fetch_property_details_with_serp(address, city, state):
                                 logger.info(f"SERP found sqft: {sqft}")
                                 break
                 
-                # Extract sold date
+              
                 if not sold_date:
                     date_patterns = [
                         r'sold\s+(?:on\s+)?(\d{1,2}/\d{1,2}/\d{2,4})',
@@ -150,7 +139,6 @@ def search_subject_property(address, city, state, zip_code):
     """Search for subject property details using SERP API"""
     logger.info(f"Searching for subject property: {address}, {city}, {state} {zip_code}")
     
-    # Construct optimized search query
     query = f"{address} {city} {state} {zip_code} property details price square footage"
     
     params = {
@@ -183,7 +171,6 @@ def search_subject_property(address, city, state, zip_code):
             "price": None
         }
         
-        # Parse organic results
         if "organic_results" in results:
             for result in results["organic_results"]:
                 snippet = result.get("snippet", "")
@@ -193,16 +180,12 @@ def search_subject_property(address, city, state, zip_code):
                 # Extract price
                 # Extract price (avoid "price per square foot")
                 if not property_details["price"]:
-                    # Skip "price per sqft" or "price per square foot"
                     if 'price per sq' not in combined_text or 'list' in combined_text:
-                        # Pattern 1: $XXX,XXX (but not after "per")
                         price_matches = re.findall(r'\$[\d,]+(?:,\d{3})*', combined_text)
                         for match in price_matches:
-                            # Check if this price is not "price per sqft"
                             price_context = combined_text[max(0, combined_text.find(match)-20):combined_text.find(match)]
                             if 'per sq' not in price_context and 'per ft' not in price_context:
                                 price_val = extract_number(match)
-                                # Valid property prices are usually > $50k
                                 if price_val and price_val > 50000:
                                     property_details["price"] = price_val
                                     logger.info(f"Found price: ${property_details['price']}")
@@ -210,7 +193,6 @@ def search_subject_property(address, city, state, zip_code):
                 
                 # Extract square footage
                 if not property_details["square_footage"]:
-                    # Try various sqft patterns
                     sqft_patterns = [
                         r'([\d,]+)\s*(?:sq\.?\s*ft|sqft|square\s*feet)',
                         r'([\d,]+)\s*sf\b',
@@ -223,7 +205,6 @@ def search_subject_property(address, city, state, zip_code):
                             logger.info(f"Found sqft: {property_details['square_footage']}")
                             break
                 
-                # Extract beds and baths
                 if not property_details["beds"] or not property_details["baths"]:
                     beds, baths = extract_beds_baths(combined_text)
                     if beds and not property_details["beds"]:
@@ -231,14 +212,12 @@ def search_subject_property(address, city, state, zip_code):
                     if baths and not property_details["baths"]:
                         property_details["baths"] = baths
                 
-                # Extract property type
                 if not property_details["property_type"]:
                     for prop_type in ["single family", "condo", "townhouse", "multi-family", "apartment"]:
                         if prop_type in combined_text:
                             property_details["property_type"] = prop_type.title()
                             break
                 
-                # Break if we have all details
                 if all([property_details["price"], property_details["square_footage"], 
                        property_details["beds"], property_details["baths"]]):
                     break
@@ -265,7 +244,6 @@ def search_subject_property_alternative(address, city, state, zip_code):
         "price": None
     }
     
-    # Try multiple search queries
     queries = [
         f"site:zillow.com {address} {city} {state}",
         f"site:realtor.com {address} {city} {state}",
@@ -296,21 +274,18 @@ def search_subject_property_alternative(address, city, state, zip_code):
                     
                     logger.info(f"Checking result: {title[:50]}...")
                     
-                    # Extract price
                     if not property_details["price"]:
                         price_match = re.search(r'\$[\d,]+(?:,\d{3})*', combined_text)
                         if price_match:
                             property_details["price"] = extract_number(price_match.group())
                             logger.info(f"Found price: ${property_details['price']}")
                     
-                    # Extract square footage
                     if not property_details["square_footage"]:
                         sqft_match = re.search(r'([\d,]+)\s*(?:sq\.?\s*ft|sqft|sf\b)', combined_text)
                         if sqft_match:
                             property_details["square_footage"] = extract_number(sqft_match.group(1))
                             logger.info(f"Found sqft: {property_details['square_footage']}")
                     
-                    # Extract beds and baths
                     if not property_details["beds"] or not property_details["baths"]:
                         beds, baths = extract_beds_baths(combined_text)
                         if beds and not property_details["beds"]:
@@ -320,7 +295,6 @@ def search_subject_property_alternative(address, city, state, zip_code):
                             property_details["baths"] = baths
                             logger.info(f"Found baths: {baths}")
                     
-                    # Extract property type
                     if not property_details["property_type"]:
                         for prop_type in ["single family", "single-family", "condo", "townhouse", "multi-family", "apartment", "home"]:
                             if prop_type in combined_text:
@@ -328,7 +302,6 @@ def search_subject_property_alternative(address, city, state, zip_code):
                                 logger.info(f"Found type: {property_details['property_type']}")
                                 break
                     
-                    # If we found enough data, return
                     if property_details["price"] and property_details["square_footage"] and property_details["beds"]:
                         return property_details
         
@@ -344,25 +317,24 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
     
     comparable_properties = []
 
-    # Construct optimized search queries for different sites
     current_year = datetime.now().year
     last_year = current_year - 1
     
-    # Format beds/baths for queries
     beds_text = f"{beds} bed" if beds else ""
     bath_num = int(baths) if baths == int(baths) else baths
     baths_text = f"{bath_num} bath" if baths else ""
     
     search_queries = [
-        # Realtor.com - best for sold data with price per sqft
-        # f'site:realtor.com "{city}" "{state}" "sold" "{beds_text}" "{baths_text}" "price per sqft" {current_year}',
+        f'site:realtor.com "{city}" "{state}" "sold" "{beds_text}" "{baths_text}" "price per sqft" {current_year}',
         f'site:realtor.com "{city}" "{state}" "sold" "{beds_text}" "{baths_text}" "price per sqft" {last_year}',
         # Redfin
         f'site:redfin.com "{city}" "{state}" "{property_type}" "sold" "{beds_text}" "{baths_text}" {current_year}',
+        f'site:redfin.com "{city}" "{state}" "{property_type}" "sold" "{beds_text}" "{baths_text}" {last_year}',
         # Highrises (good for price per sqft)
-        f'site:highrises.com "{city}" "{state}" "sold" "price per sqft"',
+        f'site:highrises.com "{city}" "{state}" "{property_type}" "sold" "{beds_text}" "{baths_text}" "price per sqft" {last_year} ',
         # Zillow
-        f'site:zillow.com {city} {state} recently sold {beds}bd {bath_num}ba',
+        f'site:zillow.com {city} {state} recently sold {beds}bd {bath_num}ba {current_year}',
+        f'site:zillow.com {city} {state} recently sold {beds}bd {bath_num}ba {last_year}',
     ]
     
     logger.info(f"Searching with {len(search_queries)} different query variations")
@@ -396,7 +368,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                     logger.info(f"Snippet: {snippet}")
                     logger.info(f"Link: {link}")
                     
-                    # Skip category/search pages
                     skip_patterns = ['/show-recently-sold', '/cheap-homes', '/beds-', 
                                    '/realestateandhomes-search', '/neighborhood', '/filter',
                                    '/city/', '/county/', '/minorcivildivision/']
@@ -404,7 +375,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                         logger.info(f"Skipping category page: {link}")
                         continue
                     
-                    # Must be from real estate sites
                     if not any(site in link.lower() for site in ["zillow.com", "realtor.com", "redfin.com", "highrises.com"]):
                         logger.info(f"Skipping non-real estate site: {link}")
                         continue
@@ -412,7 +382,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
 
                     comp_price = None
                     
-                    # Pattern 1: "Last sold. $620K in 2025" or "Sold. $585,000"
                     sold_price_match = re.search(r'(?:last\s+)?sold[.:\s]+\$?([\d,]+\.?\d*[kKmM]?)', combined_text.lower())
                     if sold_price_match:
                         price_str = sold_price_match.group(1).upper()
@@ -425,7 +394,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                             comp_price = extract_number(price_str)
                         logger.info(f"Found sold price: ${comp_price}")
                     
-                    # Pattern 2: Generic $XXX,XXX
                     if not comp_price:
                         price_match = re.search(r'\$[\d,]+', combined_text)
                         if price_match:
@@ -435,17 +403,16 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
        
                     comp_sqft = None
                     sqft_patterns = [
-                        r'([\d,]+)\s*(?:sq\.?\s*ft|sqft|square\s*feet)',  # 1,244 sq ft
-                        r'([\d,]+)\s*sf\b',  # 1,244 sf
-                        r'(\d+)sf',  # 1244sf
-                        r'(\d{3,5})\s+sq',  # 1244 sq 
+                        r'([\d,]+)\s*(?:sq\.?\s*ft|sqft|square\s*feet)', 
+                        r'([\d,]+)\s*sf\b', 
+                        r'(\d+)sf',  
+                        r'(\d{3,5})\s+sq',  
                     ]
                     
                     for pattern in sqft_patterns:
                         sqft_match = re.search(pattern, combined_text.lower())
                         if sqft_match:
                             potential_sqft = extract_number(sqft_match.group(1))
-                            # Validate sqft is reasonable (100-10000)
                             if potential_sqft and 100 < potential_sqft < 10000:
                                 comp_sqft = potential_sqft
                                 logger.info(f"Found comp sqft: {comp_sqft}")
@@ -456,9 +423,9 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                     
                     price_per_sqft = None
                     price_per_sqft_patterns = [
-                        r'price\s+per\s+sqft[.:\s]*\$?(\d+)',  # Price per sqft. $249
-                        r'price\s+per\s+sq\.?\s*ft[.:\s]*\$?(\d+)',  # Price per sq ft: $249
-                        r'\$(\d+)\s*(?:/|per)\s*(?:sq\.?\s*ft|sqft)',  # $249/sqft or $249 per sqft
+                        r'price\s+per\s+sqft[.:\s]*\$?(\d+)',  
+                        r'price\s+per\s+sq\.?\s*ft[.:\s]*\$?(\d+)',  
+                        r'\$(\d+)\s*(?:/|per)\s*(?:sq\.?\s*ft|sqft)', 
                     ]
                     
                     for pattern in price_per_sqft_patterns:
@@ -468,7 +435,7 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                             logger.info(f"Found price per sqft: ${price_per_sqft}")
                             break
                     
-                    # Calculate price per sqft if we have both price and sqft
+                   
                     if not price_per_sqft and comp_price and comp_sqft:
                         price_per_sqft = round(comp_price / comp_sqft)
                         logger.info(f"Calculated price per sqft: ${price_per_sqft}")
@@ -519,7 +486,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                             
                             if serp_sqft and not comp_sqft:
                                 comp_sqft = serp_sqft
-                                # Recalculate price per sqft if we now have sqft
                                 if not price_per_sqft and comp_price:
                                     price_per_sqft = round(comp_price / comp_sqft)
                                 logger.info(f"Fetched sqft with SERP: {comp_sqft}")
@@ -530,22 +496,19 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                     
 
                     
-                    # Must have price, beds, and baths
                     if not (comp_price and comp_beds and comp_baths):
                         logger.info(f"Skipping - missing required fields (price/beds/baths)")
                         continue
                     
-                    # Validate bath count
                     if comp_baths > 10:
                         logger.info(f"Skipping - invalid bath count: {comp_baths}ba")
                         continue
                     
-                    # Must match beds and baths exactly
                     if comp_beds != beds or comp_baths != baths:
                         logger.info(f"Skipping - beds/baths mismatch: {comp_beds}bd/{comp_baths}ba vs {beds}bd/{baths}ba")
                         continue
                     
-                    # Check if sold within 365 days (if we have sold date)
+                    
                     # days_since_sold = None
                     # if sold_date:
                     #     days_since_sold = (datetime.now() - sold_date).days
@@ -553,7 +516,6 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                     #         logger.info(f"Skipping - sold {days_since_sold} days ago (>365)")
                     #         continue
                     
-                    # Check if similar sqft (if we have both)
                     # if sqft and comp_sqft:
                     #     sqft_diff = abs(comp_sqft - sqft) / sqft
                     #     if sqft_diff > 0.3:  # More than 30% difference
@@ -573,23 +535,17 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
                         "url": link
                     })
                     
-                    # Stop early if we have enough comparables
-                    if len(comparable_properties) >= 10:
+                    if len(comparable_properties) >= 16:
                         logger.info(f"Found {len(comparable_properties)} comparables, stopping search early")
                         break
             
-            # Break outer loop if we have enough
-            if len(comparable_properties) >= 10:
+            if len(comparable_properties) >= 16:
                 break
         
         except Exception as e:
             logger.error(f"Error searching comparables with query '{query}': {e}")
             continue
     
-    # Sort by days since sold (prefer recently sold)
-    comparable_properties.sort(key=lambda x: x.get("days_since_sold") if x.get("days_since_sold") is not None else 999)
-    
-    # Return top 5 comparables
     logger.info(f"Found total of {len(comparable_properties)} comparables before limiting to 5")
     return comparable_properties[:5]
 
@@ -614,11 +570,11 @@ def search_comparable_properties(city, state, property_type, sqft, beds, baths):
 def webhook():
     """Receive webhook from GHL and process property data"""
     try:
-        # Get data from GHL webhook
+      
         data = request.json
         logger.info(f"Received webhook data: {data}")
         
-        # Validate required fields
+        
         required_fields = ['address', 'city', 'state', 'zipCode']
         if not all(field in data for field in required_fields):
             return jsonify({"error": "Missing required fields"}), 400
@@ -628,7 +584,7 @@ def webhook():
         state = data['state']
         zip_code = data['zipCode']
         
-        # Step 1: Search for subject property details
+       
         subject_property = search_subject_property(address, city, state, zip_code)
         
         if not all([subject_property.get("price"), subject_property.get("square_footage"), 
@@ -636,7 +592,7 @@ def webhook():
             logger.info("Primary search incomplete, trying alternative search methods...")
             alt_property = search_subject_property_alternative(address, city, state, zip_code)
             
-            # Merge results, preferring non-None values
+            
             for key in subject_property:
                 if subject_property[key] is None and alt_property.get(key) is not None:
                     subject_property[key] = alt_property[key]
@@ -644,7 +600,7 @@ def webhook():
         if not subject_property:
             return jsonify({"error": "Could not find subject property details"}), 404
         
-        # Step 2: Search for comparable properties
+       
         comparables = []
         if all([subject_property.get("property_type"), 
                 subject_property.get("beds"), 
@@ -659,7 +615,7 @@ def webhook():
                 baths=subject_property["baths"]
             )
         
-        # Step 3: Prepare response data
+       
         response_data = {
             "subject_property": subject_property,
             "comparable_properties": comparables,
@@ -668,8 +624,7 @@ def webhook():
             "timestamp": datetime.now().isoformat()
         }
         
-        # Step 4: Send to n8n webhook
-        # send_to_n8n_webhook(response_data)
+       
         logger.info(f"Returning data with {len(comparables)} comparables to GHL webhook")
         return jsonify(response_data), 200
 
